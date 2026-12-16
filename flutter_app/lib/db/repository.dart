@@ -19,6 +19,9 @@ abstract interface class LocalOrganizationData {
   Future<int> adminCount();
   Future<List<Map<String, Object?>>> users();
   Future<void> promoteUser(int requesterId, int targetUserId);
+  Future<void> setSystemRole(int requesterId, int targetUserId, String role);
+  Future<void> approveOrganization(int requesterId, int organizationId);
+  Future<void> deleteOrganization(int requesterId, int organizationId);
   Future<bool> canCreateDirectEvent(int userId, int orgId);
   Future<List<Map<String, Object?>>> creatableOrganizationRows(int userId);
   Future<void> createApprovedEvent(int userId, Map<String, Object?> fields);
@@ -147,6 +150,7 @@ class OrgTrackerRepository implements LocalOrganizationData {
   @override
   Future<List<Map<String, Object?>>> users() => _db.users();
 
+  @override
   Future<void> setSystemRole(int requesterId, int targetUserId, String role) =>
       _db.setSystemRole(
         requesterId: requesterId,
@@ -167,6 +171,20 @@ class OrgTrackerRepository implements LocalOrganizationData {
   @override
   Future<void> promoteUser(int requesterId, int targetUserId) =>
       _db.promoteUser(requesterId: requesterId, targetUserId: targetUserId);
+
+  @override
+  Future<void> approveOrganization(int requesterId, int organizationId) =>
+      _db.approveOrganization(
+        requesterId: requesterId,
+        organizationId: organizationId,
+      );
+
+  @override
+  Future<void> deleteOrganization(int requesterId, int organizationId) =>
+      _db.deleteOrganization(
+        requesterId: requesterId,
+        organizationId: organizationId,
+      );
 
   @override
   Future<bool> canCreateDirectEvent(int userId, int orgId) =>

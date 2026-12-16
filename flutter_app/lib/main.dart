@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'db/auth_service.dart';
+import 'db/local_store.dart';
 import 'db/repository.dart';
+import 'data/academic_calendar.dart';
 import 'splash.dart';
 import 'theme.dart';
 
@@ -28,7 +30,7 @@ class _OrgTrackerAppState extends State<OrgTrackerApp> {
   @override
   Widget build(BuildContext context) => MaterialApp(
     debugShowCheckedModeBanner: false,
-    title: 'Org Tracker',
+    title: 'SUNN OrgHub',
     theme: buildAppTheme(),
     home: !_splashFinished
         ? SplashScreen(onFinished: () => setState(() => _splashFinished = true))
@@ -135,9 +137,9 @@ class _LoginScreenState extends State<LoginScreen> {
                     children: [
                       Center(
                         child: Image.asset(
-                          'assets/sunn_logo.png',
-                          height: 150,
-                          width: 150,
+                          'assets/sunn_orgtrack_logo_transparent.png',
+                          height: 72,
+                          width: 260,
                           errorBuilder: (context, error, stackTrace) =>
                               const Icon(
                                 Icons.account_balance,
@@ -148,7 +150,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       const SizedBox(height: 8),
                       const Text(
-                        'Org Tracker',
+                        'SUNN OrgHub',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           color: Colors.white,
@@ -236,6 +238,22 @@ class _LoginScreenState extends State<LoginScreen> {
                         label: Text(_loading ? 'Signing in…' : 'Log in'),
                         style: FilledButton.styleFrom(
                           backgroundColor: kNavy,
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (context) =>
+                                const UniversityCalendarScreen(),
+                          ),
+                        ),
+                        icon: const Icon(Icons.calendar_month),
+                        label: const Text('Browse calendar as guest'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: const BorderSide(color: Colors.white70),
                           padding: const EdgeInsets.symmetric(vertical: 16),
                         ),
                       ),
@@ -400,7 +418,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
                 children: [
                   Center(
                     child: Image.asset(
-                      'assets/sunn_logo.png',
+                      'assets/sunn_logo_transparent.png',
                       height: 110,
                       width: 110,
                       errorBuilder: (context, error, stackTrace) => const Icon(
@@ -521,6 +539,339 @@ class HomeScreen extends StatefulWidget {
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class AdminTab extends StatefulWidget {
+  const AdminTab({super.key, required this.requesterId, this.data});
+
+  final int requesterId;
+  final LocalOrganizationData? data;
+
+  @override
+  State<AdminTab> createState() => _AdminTabState();
+}
+
+class _AdminTabState extends State<AdminTab>
+    with SingleTickerProviderStateMixin {
+  late final TabController _controller;
+  LocalOrganizationData get _data =>
+      widget.data ?? OrgTrackerRepository.instance;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TabController(length: 3, vsync: this);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      TabBar(
+        controller: _controller,
+        labelColor: kNavy,
+        tabs: const [
+          Tab(text: 'Users'),
+          Tab(text: 'Organizations'),
+          Tab(text: 'Official events'),
+        ],
+      ),
+      Expanded(
+        child: TabBarView(
+          controller: _controller,
+          children: [
+            _AdminUsersPanel(requesterId: widget.requesterId, data: _data),
+            _AdminOrganizationsPanel(
+              requesterId: widget.requesterId,
+              data: _data,
+            ),
+            _OfficialEventsPanel(),
+          ],
+        ),
+      ),
+    ],
+  );
+}
+
+class _AdminUsersPanel extends StatefulWidget {
+  const _AdminUsersPanel({required this.requesterId, required this.data});
+
+  final int requesterId;
+  final LocalOrganizationData data;
+
+  @override
+  State<_AdminUsersPanel> createState() => _AdminUsersPanelState();
+}
+
+class _AdminUsersPanelState extends State<_AdminUsersPanel> {
+  late Future<List<Map<String, Object?>>> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _future = widget.data.users();
+  }
+
+  void _reload() {
+    setState(() => _future = widget.data.users());
+  }
+
+  @override
+  Widget build(
+    BuildContext context,
+  ) => FutureBuilder<List<Map<String, Object?>>>(
+    future: _future,
+    builder: (context, snapshot) {
+      if (snapshot.connectionState == ConnectionState.waiting) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      final users = snapshot.data ?? const [];
+      if (users.isEmpty) {
+        return const Center(child: Text('No accounts found.'));
+      }
+      return ListView.builder(
+        itemCount: users.length,
+        itemBuilder: (context, index) {
+          final user = users[index];
+          final isAdmin = user['system_role'] == 'admin';
+          return ListTile(
+            leading: Icon(
+              isAdmin ? Icons.admin_panel_settings : Icons.person_outline,
+            ),
+            title: Text(user['name']?.toString() ?? 'User'),
+            subtitle: Text(isAdmin ? 'Admin' : 'Student'),
+            trailing: isAdmin
+                ? TextButton(
+                    onPressed: () async {
+                      try {
+                        await widget.data.setSystemRole(
+                          widget.requesterId,
+                          user['id'] as int,
+                          'student',
+                        );
+                        _reload();
+                      } catch (error) {
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              error is LocalStoreException
+                                  ? error.message
+                                  : 'Unable to make this account a student.',
+                            ),
+                          ),
+                        );
+                      }
+                    },
+                    child: const Text('Make student'),
+                  )
+                : TextButton(
+                    onPressed: () async {
+                      await widget.data.setSystemRole(
+                        widget.requesterId,
+                        user['id'] as int,
+                        'admin',
+                      );
+                      _reload();
+                    },
+                    child: const Text('Promote to admin'),
+                  ),
+          );
+        },
+      );
+    },
+  );
+}
+
+class _AdminOrganizationsPanel extends StatefulWidget {
+  const _AdminOrganizationsPanel({
+    required this.requesterId,
+    required this.data,
+  });
+
+  final int requesterId;
+  final LocalOrganizationData data;
+
+  @override
+  State<_AdminOrganizationsPanel> createState() =>
+      _AdminOrganizationsPanelState();
+}
+
+class _AdminOrganizationsPanelState extends State<_AdminOrganizationsPanel> {
+  late Future<List<Map<String, Object?>>> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _reload();
+  }
+
+  void _reload() {
+    setState(() => _future = widget.data.organizationRows(widget.requesterId));
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      FutureBuilder<List<Map<String, Object?>>>(
+        future: _future,
+        builder: (context, snapshot) {
+          if (snapshot.connectionState == ConnectionState.waiting) {
+            return const Center(child: CircularProgressIndicator());
+          }
+          final organizations = snapshot.data ?? const [];
+          if (organizations.isEmpty) {
+            return const Center(child: Text('No organizations found.'));
+          }
+          return ListView.builder(
+            itemCount: organizations.length,
+            itemBuilder: (context, index) {
+              final organization = organizations[index];
+              final name = organization['name']?.toString() ?? 'Organization';
+              final status = organization['status']?.toString() ?? 'approved';
+              return ListTile(
+                title: Text(name),
+                subtitle: Text(status == 'approved' ? 'Approved' : status),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextButton(
+                      onPressed: () async {
+                        await widget.data.approveOrganization(
+                          widget.requesterId,
+                          organization['id'] as int,
+                        );
+                        _reload();
+                      },
+                      child: const Text('Approve'),
+                    ),
+                    TextButton(
+                      onPressed: () async {
+                        await widget.data.deleteOrganization(
+                          widget.requesterId,
+                          organization['id'] as int,
+                        );
+                        _reload();
+                      },
+                      child: const Text('Delete'),
+                    ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
+      );
+}
+
+class _OfficialEventsPanel extends StatefulWidget {
+  @override
+  State<_OfficialEventsPanel> createState() => _OfficialEventsPanelState();
+}
+
+class _OfficialEventsPanelState extends State<_OfficialEventsPanel> {
+  final _title = TextEditingController();
+  DateTime _start = DateTime(2026, 8);
+  DateTime _end = DateTime(2026, 8);
+  String _type = 'academic';
+
+  @override
+  void dispose() {
+    _title.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDate(bool isStart) async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: isStart ? _start : _end,
+      firstDate: DateTime(2026, 6),
+      lastDate: DateTime(2027, 7),
+    );
+    if (picked == null) return;
+    setState(() {
+      if (isStart) {
+        _start = picked;
+        if (_end.isBefore(_start)) _end = _start;
+      } else {
+        _end = picked.isBefore(_start) ? _start : picked;
+      }
+    });
+  }
+
+  String _dateLabel(DateTime date) => '${date.month}/${date.day}/${date.year}';
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(16),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextField(
+          controller: _title,
+          decoration: const InputDecoration(labelText: 'Event title'),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton(
+                onPressed: () => _pickDate(true),
+                child: Text('Start: ${_dateLabel(_start)}'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton(
+                onPressed: () => _pickDate(false),
+                child: Text('End: ${_dateLabel(_end)}'),
+              ),
+            ),
+          ],
+        ),
+        DropdownButtonFormField<String>(
+          initialValue: _type,
+          decoration: const InputDecoration(labelText: 'Type'),
+          items: const [
+            DropdownMenuItem(value: 'academic', child: Text('Academic')),
+            DropdownMenuItem(value: 'holiday', child: Text('Holiday')),
+          ],
+          onChanged: (value) {
+            if (value != null) setState(() => _type = value);
+          },
+        ),
+        const SizedBox(height: 12),
+        FilledButton.icon(
+          onPressed: () {
+            final title = _title.text.trim();
+            if (title.isEmpty) return;
+            setState(() {
+              academicCalendarEvents.add(
+                CalendarEvent(
+                  title: title,
+                  start: _start,
+                  end: _end,
+                  type: _type,
+                ),
+              );
+              _title.clear();
+            });
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Official event added to the calendar.'),
+              ),
+            );
+          },
+          icon: const Icon(Icons.add),
+          label: const Text('Create official event'),
+        ),
+      ],
+    ),
+  );
 }
 
 class AdminUsersScreen extends StatefulWidget {
@@ -678,12 +1029,10 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  String get _tabTitle =>
-      const ['Events', 'Proposals', 'Organizations', 'Calendar'][_tab];
-
   @override
   Widget build(BuildContext context) {
     final displayName = widget.user['name']?.toString().trim();
+    final isAdmin = widget.user['system_role'] == 'admin';
     return Scaffold(
       appBar: AppBar(
         title: Row(
@@ -691,7 +1040,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ClipRRect(
               borderRadius: BorderRadius.circular(8),
               child: Image.asset(
-                'assets/sunn_logo.png',
+                'assets/sunn_logo_transparent.png',
                 width: 35,
                 height: 35,
                 fit: BoxFit.cover,
@@ -702,11 +1051,26 @@ class _HomeScreenState extends State<HomeScreen> {
             const SizedBox(width: 10),
             Expanded(
               child: Text(
-                _tabTitle,
+                'SUNN OrgHub',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
             ),
+            if (isAdmin) ...[
+              const SizedBox(width: 8),
+              const Chip(
+                label: Text(
+                  'ADMIN',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w800,
+                    fontSize: 11,
+                  ),
+                ),
+                backgroundColor: kGold,
+                visualDensity: VisualDensity.compact,
+              ),
+            ],
           ],
         ),
         actions: [
@@ -809,52 +1173,94 @@ class _HomeScreenState extends State<HomeScreen> {
         onRefresh: _refresh,
         child: IndexedStack(
           index: _tab,
-          children: [
-            EventsTab(
-              key: ValueKey('events-$_refreshSeed'),
-              user: widget.user,
-              onChanged: _reload,
-            ),
-            ProposalsTab(
-              key: ValueKey('proposals-$_refreshSeed'),
-              user: widget.user,
-              onChanged: _reload,
-            ),
-            OrganizationsTab(
-              key: ValueKey('orgs-$_refreshSeed'),
-              userId: widget.user['id'] as int,
-              isSystemAdmin: widget.user['system_role'] == 'admin',
-              onChanged: _reload,
-            ),
-            const CalendarTab(),
-          ],
+          children: isAdmin
+              ? [
+                  EventsTab(
+                    key: ValueKey('events-$_refreshSeed'),
+                    user: widget.user,
+                    onChanged: _reload,
+                  ),
+                  OrganizationsTab(
+                    key: ValueKey('orgs-$_refreshSeed'),
+                    userId: widget.user['id'] as int,
+                    isSystemAdmin: true,
+                    onChanged: _reload,
+                  ),
+                  const CalendarTab(),
+                  AdminTab(
+                    key: ValueKey('admin-$_refreshSeed'),
+                    requesterId: widget.user['id'] as int,
+                  ),
+                ]
+              : [
+                  EventsTab(
+                    key: ValueKey('events-$_refreshSeed'),
+                    user: widget.user,
+                    onChanged: _reload,
+                  ),
+                  ProposalsTab(
+                    key: ValueKey('proposals-$_refreshSeed'),
+                    user: widget.user,
+                    onChanged: _reload,
+                  ),
+                  OrganizationsTab(
+                    key: ValueKey('orgs-$_refreshSeed'),
+                    userId: widget.user['id'] as int,
+                    isSystemAdmin: false,
+                    onChanged: _reload,
+                  ),
+                  const CalendarTab(),
+                ],
         ),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _tab,
         onDestinationSelected: (index) => setState(() => _tab = index),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.event_outlined),
-            selectedIcon: Icon(Icons.event),
-            label: 'Events',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.lightbulb_outline),
-            selectedIcon: Icon(Icons.lightbulb),
-            label: 'Proposals',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.groups_outlined),
-            selectedIcon: Icon(Icons.groups),
-            label: 'Organizations',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.calendar_month_outlined),
-            selectedIcon: Icon(Icons.calendar_month),
-            label: 'Calendar',
-          ),
-        ],
+        destinations: isAdmin
+            ? const [
+                NavigationDestination(
+                  icon: Icon(Icons.event_outlined),
+                  selectedIcon: Icon(Icons.event),
+                  label: 'Events',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.groups_outlined),
+                  selectedIcon: Icon(Icons.groups),
+                  label: 'Organizations',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.calendar_month_outlined),
+                  selectedIcon: Icon(Icons.calendar_month),
+                  label: 'Calendar',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.admin_panel_settings_outlined),
+                  selectedIcon: Icon(Icons.admin_panel_settings),
+                  label: 'Admin',
+                ),
+              ]
+            : const [
+                NavigationDestination(
+                  icon: Icon(Icons.event_outlined),
+                  selectedIcon: Icon(Icons.event),
+                  label: 'Events',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.lightbulb_outline),
+                  selectedIcon: Icon(Icons.lightbulb),
+                  label: 'Proposals',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.groups_outlined),
+                  selectedIcon: Icon(Icons.groups),
+                  label: 'Organizations',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.calendar_month_outlined),
+                  selectedIcon: Icon(Icons.calendar_month),
+                  label: 'Calendar',
+                ),
+              ],
       ),
     );
   }
@@ -1583,18 +1989,27 @@ class OrganizationsTab extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            FilledButton.icon(
-              onPressed: () =>
-                  _createOrganization(context, userId, onChanged, _data),
-              icon: const Icon(Icons.add_business),
-              label: const Text('Create organization'),
-            ),
-            const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: () => _joinById(context, userId, onChanged, _data),
-              icon: const Icon(Icons.group_add),
-              label: const Text('Join by organization ID'),
-            ),
+            if (isSystemAdmin)
+              FilledButton.icon(
+                onPressed: () =>
+                    _createOrganization(context, userId, onChanged, _data),
+                icon: const Icon(Icons.add_business),
+                label: const Text('Create organization'),
+              )
+            else ...[
+              FilledButton.icon(
+                onPressed: () =>
+                    _createOrganization(context, userId, onChanged, _data),
+                icon: const Icon(Icons.add_business),
+                label: const Text('Create organization'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: () => _joinById(context, userId, onChanged, _data),
+                icon: const Icon(Icons.group_add),
+                label: const Text('Join by organization ID'),
+              ),
+            ],
           ],
         ),
       ),
@@ -1637,7 +2052,9 @@ class OrganizationsTab extends StatelessWidget {
                         ),
                       ),
                     ),
-                    trailing: member
+                    trailing: isSystemAdmin
+                        ? const Chip(label: Text('Admin'))
+                        : member
                         ? TextButton(
                             onPressed: () async {
                               try {
@@ -1901,6 +2318,13 @@ class _OrganizationDetailScreenState extends State<OrganizationDetailScreen> {
                       const Padding(
                         padding: EdgeInsets.only(top: 8),
                         child: Text('University calendar is read-only.'),
+                      )
+                    else if (widget.isSystemAdmin)
+                      const Align(
+                        alignment: Alignment.centerRight,
+                        child: Text(
+                          'Admin accounts cannot join organizations.',
+                        ),
                       )
                     else if (isMember)
                       Align(
@@ -2295,68 +2719,380 @@ Future<void> _createOrganization(
   }
 }
 
-class CalendarTab extends StatelessWidget {
-  const CalendarTab({super.key, this.showDetailsButton = true});
+class CalendarTab extends StatefulWidget {
+  const CalendarTab({
+    super.key,
+    this.showDetailsButton = true,
+    this.initialMonth,
+  });
+
   final bool showDetailsButton;
+  final DateTime? initialMonth;
 
   @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      if (showDetailsButton)
-        Align(
-          alignment: Alignment.centerRight,
-          child: TextButton.icon(
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
-                builder: (context) => const UniversityCalendarScreen(),
+  State<CalendarTab> createState() => _CalendarTabState();
+}
+
+class _CalendarTabState extends State<CalendarTab> {
+  static const int _monthLimitStart = 202606;
+  static const int _monthLimitEnd = 202707;
+  static const List<String> _monthNames = <String>[
+    'January',
+    'February',
+    'March',
+    'April',
+    'May',
+    'June',
+    'July',
+    'August',
+    'September',
+    'October',
+    'November',
+    'December',
+  ];
+  static const List<String> _weekdays = <String>[
+    'Sun',
+    'Mon',
+    'Tue',
+    'Wed',
+    'Thu',
+    'Fri',
+    'Sat',
+  ];
+
+  late DateTime _month;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.initialMonth != null) {
+      _month = DateTime(widget.initialMonth!.year, widget.initialMonth!.month);
+    } else {
+      final now = DateTime.now();
+      final monthKey = now.year * 100 + now.month;
+      _month = monthKey >= _monthLimitStart && monthKey <= _monthLimitEnd
+          ? DateTime(now.year, now.month)
+          : DateTime(2026, 8);
+    }
+  }
+
+  int get _monthKey => _month.year * 100 + _month.month;
+
+  bool _sameDay(DateTime left, DateTime right) =>
+      left.year == right.year &&
+      left.month == right.month &&
+      left.day == right.day;
+
+  List<CalendarEvent> _eventsForDay(DateTime day) =>
+      academicCalendarEvents.where((event) {
+        final normalizedStart = DateTime(
+          event.start.year,
+          event.start.month,
+          event.start.day,
+        );
+        final normalizedEnd = DateTime(
+          event.end.year,
+          event.end.month,
+          event.end.day,
+        );
+        final normalizedDay = DateTime(day.year, day.month, day.day);
+        return !normalizedDay.isBefore(normalizedStart) &&
+            !normalizedDay.isAfter(normalizedEnd);
+      }).toList();
+
+  void _changeMonth(int offset) {
+    final next = DateTime(_month.year, _month.month + offset);
+    final nextKey = next.year * 100 + next.month;
+    if (nextKey < _monthLimitStart || nextKey > _monthLimitEnd) return;
+    setState(() => _month = next);
+  }
+
+  void _showDay(DateTime day) {
+    final events = _eventsForDay(day);
+    final dateLabel = '${_monthNames[day.month - 1]} ${day.day}, ${day.year}';
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                dateLabel,
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: kNavy,
+                ),
               ),
-            ),
-            icon: const Icon(Icons.info_outline),
-            label: const Text('Calendar details'),
-          ),
-        ),
-      Expanded(
-        child: InteractiveViewer(
-          minScale: 0.6,
-          maxScale: 5,
-          child: Center(
-            child: Image.asset(
-              'assets/sunn_calendar.png',
-              fit: BoxFit.contain,
-              errorBuilder: (context, error, stackTrace) => const Text(
-                'Calendar image not found in assets/',
-                style: TextStyle(color: kMuted),
-              ),
-            ),
+              const SizedBox(height: 12),
+              if (events.isEmpty)
+                const Text('No events')
+              else
+                for (final event in events)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Icon(
+                      event.type == 'holiday' ? Icons.event_busy : Icons.school,
+                      color: event.type == 'holiday' ? Colors.red : kNavy,
+                    ),
+                    title: Text(event.title),
+                    subtitle: Text(
+                      event.type == 'holiday' ? 'Holiday' : 'Academic',
+                    ),
+                  ),
+            ],
           ),
         ),
       ),
-    ],
-  );
+    );
+  }
+
+  void _showOfficialImage() {
+    showDialog<void>(
+      context: context,
+      builder: (context) => Dialog(
+        insetPadding: const EdgeInsets.all(12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AppBar(
+              title: const Text('Official University Calendar'),
+              automaticallyImplyLeading: false,
+              actions: [
+                IconButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  icon: const Icon(Icons.close),
+                  tooltip: 'Close',
+                ),
+              ],
+            ),
+            SizedBox(
+              height: 520,
+              child: InteractiveViewer(
+                minScale: 0.6,
+                maxScale: 5,
+                child: Image.asset(
+                  'assets/sunn_calendar.png',
+                  fit: BoxFit.contain,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final firstDay = DateTime(_month.year, _month.month, 1);
+    final daysInMonth = DateTime(_month.year, _month.month + 1, 0).day;
+    final firstGridOffset = firstDay.weekday % 7;
+    final cellCount = ((firstGridOffset + daysInMonth + 6) ~/ 7) * 7;
+    final today = DateTime.now();
+
+    return Column(
+      children: [
+        Row(
+          children: [
+            IconButton(
+              tooltip: 'Previous month',
+              onPressed: _monthKey <= _monthLimitStart
+                  ? null
+                  : () => _changeMonth(-1),
+              icon: const Icon(Icons.chevron_left),
+            ),
+            Expanded(
+              child: Text(
+                '${_monthNames[_month.month - 1]} ${_month.year}',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: kNavy,
+                ),
+              ),
+            ),
+            IconButton(
+              tooltip: 'Next month',
+              onPressed: _monthKey >= _monthLimitEnd
+                  ? null
+                  : () => _changeMonth(1),
+              icon: const Icon(Icons.chevron_right),
+            ),
+          ],
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              const Text(
+                'Legend',
+                style: TextStyle(fontWeight: FontWeight.w700, color: kNavy),
+              ),
+              Container(
+                width: 10,
+                height: 10,
+                decoration: const BoxDecoration(
+                  color: Colors.red,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const Text('Holiday'),
+              Container(
+                width: 10,
+                height: 10,
+                decoration: const BoxDecoration(
+                  color: kNavy,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const Text('Academic'),
+              TextButton.icon(
+                onPressed: _showOfficialImage,
+                icon: const Icon(Icons.image_outlined, size: 18),
+                label: const Text('View official calendar image'),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: Row(
+            children: _weekdays
+                .map(
+                  (weekday) => Expanded(
+                    child: Text(
+                      weekday,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w700,
+                        color: kMuted,
+                      ),
+                    ),
+                  ),
+                )
+                .toList(),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: GridView.builder(
+              itemCount: cellCount,
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 7,
+                crossAxisSpacing: 2,
+                mainAxisSpacing: 2,
+                childAspectRatio: 0.78,
+              ),
+              itemBuilder: (context, index) {
+                final dayOffset = index - firstGridOffset + 1;
+                if (dayOffset < 1 || dayOffset > daysInMonth) {
+                  return const ColoredBox(color: Color(0xFFF1F3F5));
+                }
+                final day = DateTime(_month.year, _month.month, dayOffset);
+                final events = _eventsForDay(day);
+                final isToday = _sameDay(day, today);
+                final hasHoliday = events.any(
+                  (event) => event.type == 'holiday',
+                );
+                return Material(
+                  color: isToday ? kGold.withValues(alpha: 0.16) : Colors.white,
+                  child: InkWell(
+                    key: ValueKey<String>(
+                      '${day.year}-${day.month}-${day.day}',
+                    ),
+                    onTap: () => _showDay(day),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        border: Border.all(
+                          color: isToday ? kGold : const Color(0xFFE1E5EA),
+                        ),
+                      ),
+                      padding: const EdgeInsets.all(3),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '$dayOffset',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: hasHoliday ? Colors.red : kNavy,
+                            ),
+                          ),
+                          if (events.isEmpty)
+                            const Spacer()
+                          else
+                            Expanded(
+                              child: SingleChildScrollView(
+                                physics: const NeverScrollableScrollPhysics(),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    for (final event in events.take(3))
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 1),
+                                        child: Text(
+                                          event.title,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 8,
+                                            height: 1.1,
+                                            color: event.type == 'holiday'
+                                                ? Colors.red
+                                                : kNavy,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class UniversityCalendarScreen extends StatelessWidget {
-  const UniversityCalendarScreen({super.key});
+  const UniversityCalendarScreen({super.key, this.initialMonth});
+
+  final DateTime? initialMonth;
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('University Calendar')),
+    appBar: AppBar(title: const Text('SUNN OrgHub')),
     body: Column(
       children: [
-        Align(
-          alignment: Alignment.centerRight,
-          child: TextButton.icon(
-            onPressed: () => Navigator.of(context).pop(),
-            icon: const Icon(Icons.calendar_month),
-            label: const Text('Back to Calendar tab'),
-          ),
-        ),
         const ListTile(
           leading: Icon(Icons.lock_outline),
           title: Text('Read-only calendar'),
           subtitle: Text('Calendar membership and editing are not available.'),
         ),
-        const Expanded(child: CalendarTab(showDetailsButton: false)),
+        Expanded(
+          child: CalendarTab(
+            showDetailsButton: false,
+            initialMonth: initialMonth,
+          ),
+        ),
       ],
     ),
   );

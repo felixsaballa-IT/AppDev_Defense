@@ -54,9 +54,9 @@ class _SplashScreenState extends State<SplashScreen>
               mainAxisSize: MainAxisSize.min,
               children: [
                 Image.asset(
-                  'assets/sunn_logo.png',
-                  width: 150,
-                  height: 150,
+                  'assets/sunn_orgtrack_logo_transparent.png',
+                  width: 260,
+                  height: 72,
                   errorBuilder: (context, error, stackTrace) => const Icon(
                     Icons.account_balance,
                     size: 110,
@@ -65,7 +65,7 @@ class _SplashScreenState extends State<SplashScreen>
                 ),
                 const SizedBox(height: 18),
                 const Text(
-                  'Org Tracker',
+                  'SUNN OrgHub',
                   style: TextStyle(
                     color: Colors.white,
                     fontSize: 26,
