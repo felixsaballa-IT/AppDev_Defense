@@ -136,6 +136,33 @@ class _FakeLocalData implements LocalOrganizationData {
   }
 
   @override
+  Future<void> setSystemRole(
+    int requesterId,
+    int targetUserId,
+    String role,
+  ) async {
+    if (!adminIds.contains(requesterId)) throw StateError('admin required');
+    if (role == 'student' &&
+        adminIds.contains(targetUserId) &&
+        adminIds.length <= 1) {
+      throw const LocalStoreException('At least one admin is required.');
+    }
+    if (role == 'admin') {
+      adminIds.add(targetUserId);
+    } else {
+      adminIds.remove(targetUserId);
+    }
+  }
+
+  @override
+  Future<void> approveOrganization(int requesterId, int organizationId) async {}
+
+  @override
+  Future<void> deleteOrganization(int requesterId, int organizationId) async {
+    organizations.remove(organizationId);
+  }
+
+  @override
   Future<bool> canCreateDirectEvent(int userId, int orgId) async {
     if (adminIds.contains(userId)) return true;
     final organization = organizations[orgId];
@@ -221,11 +248,11 @@ void main() {
     },
   );
 
-  testWidgets('Org Tracker opens on its branded splash screen', (
+  testWidgets('SUNN OrgHub opens on its branded splash screen', (
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(const OrgTrackerApp());
-    expect(find.text('Org Tracker'), findsOneWidget);
+    expect(find.text('SUNN OrgHub'), findsOneWidget);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
   });
 
@@ -261,6 +288,7 @@ void main() {
       MaterialApp(home: LoginScreen(onLogin: (result, password) {})),
     );
 
+    await tester.ensureVisible(find.text('New here? Create account'));
     await tester.tap(find.text('New here? Create account'));
     await tester.pumpAndSettle();
 
@@ -283,6 +311,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      await tester.ensureVisible(find.text('Set up admin account'));
       await tester.tap(find.text('Set up admin account'));
       await tester.pumpAndSettle();
 
@@ -647,15 +676,93 @@ void main() {
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(
-      const MaterialApp(home: UniversityCalendarScreen()),
+      MaterialApp(
+        home: UniversityCalendarScreen(initialMonth: DateTime(2026, 8)),
+      ),
     );
     await tester.pumpAndSettle();
 
     expect(find.text('Read-only calendar'), findsOneWidget);
-    expect(find.text('Back to Calendar tab'), findsOneWidget);
+    expect(find.text('August 2026'), findsOneWidget);
     expect(find.text('Join'), findsNothing);
     expect(find.text('Leave'), findsNothing);
     expect(find.byTooltip('Edit membership'), findsNothing);
+  });
+
+  testWidgets('calendar opens on Aug 2026 and navigates to Sep 2026', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: UniversityCalendarScreen(initialMonth: DateTime(2026, 8)),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('August 2026'), findsOneWidget);
+    await tester.drag(find.byType(GridView), const Offset(0, -250));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('21').last);
+    await tester.tap(find.text('21').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Ninoy Aquino Day'), findsWidgets);
+
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Next month'));
+    await tester.pumpAndSettle();
+    expect(find.text('September 2026'), findsOneWidget);
+  });
+
+  testWidgets('guest button opens calendar without login', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(home: LoginScreen(onLogin: (result, password) {})),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Browse calendar as guest'));
+    await tester.tap(find.text('Browse calendar as guest'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Read-only calendar'), findsOneWidget);
+    expect(find.text('SUNN OrgHub'), findsOneWidget);
+    expect(find.text('Join'), findsNothing);
+  });
+
+  testWidgets('an admin sees the Admin tab; a student does not', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HomeScreen(
+          user: const {'id': 1, 'name': 'Admin', 'system_role': 'admin'},
+          email: 'admin@example.com',
+          password: '',
+          authenticatedOffline: true,
+          onLogout: () {},
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Admin'), findsOneWidget);
+    expect(find.text('ADMIN'), findsOneWidget);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HomeScreen(
+          user: const {'id': 2, 'name': 'Student', 'system_role': 'student'},
+          email: 'student@example.com',
+          password: '',
+          authenticatedOffline: true,
+          onLogout: () {},
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Admin'), findsNothing);
+    expect(find.text('ADMIN'), findsNothing);
   });
 }
 

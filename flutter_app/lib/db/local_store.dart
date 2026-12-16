@@ -28,7 +28,7 @@ class LocalStore {
     final path = p.join(await getDatabasesPath(), databaseName);
     _database = await openDatabase(
       path,
-      version: 2,
+      version: 3,
       onCreate: _create,
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
@@ -41,6 +41,11 @@ class LocalStore {
             FOREIGN KEY(event_id) REFERENCES events(id),
             FOREIGN KEY(user_id) REFERENCES users(id)
           )''');
+        }
+        if (oldVersion < 3) {
+          await db.execute(
+            "ALTER TABLE organizations ADD COLUMN status TEXT NOT NULL DEFAULT 'approved'",
+          );
         }
       },
     );
@@ -71,6 +76,7 @@ class LocalStore {
       description TEXT,
       created_by INTEGER,
       created_at TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'approved',
       FOREIGN KEY(created_by) REFERENCES users(id)
     )''');
     await db.execute('''CREATE TABLE memberships (
@@ -278,13 +284,22 @@ class LocalStore {
           'created_by': userId,
           'created_at': DateTime.now().toIso8601String(),
         });
-        await txn.insert('memberships', {
-          'user_id': userId,
-          'org_id': id,
-          'role': 'officer',
-          'position': 'Founder',
-          'joined_at': DateTime.now().toIso8601String(),
-        });
+        final creator = await txn.query(
+          'users',
+          columns: ['system_role'],
+          where: 'id=?',
+          whereArgs: [userId],
+          limit: 1,
+        );
+        if (creator.isEmpty || creator.first['system_role'] != 'admin') {
+          await txn.insert('memberships', {
+            'user_id': userId,
+            'org_id': id,
+            'role': 'officer',
+            'position': 'Founder',
+            'joined_at': DateTime.now().toIso8601String(),
+          });
+        }
       });
     } on DatabaseException catch (_) {
       throw const LocalStoreException(
@@ -573,12 +588,93 @@ class LocalStore {
     if (requester.isEmpty || requester.first['system_role'] != 'admin') {
       throw const LocalStoreException('Only admins can change system roles.');
     }
-    await db.update(
+    await db.transaction((txn) async {
+      final target = await txn.query(
+        'users',
+        columns: ['system_role'],
+        where: 'id=?',
+        whereArgs: [targetUserId],
+        limit: 1,
+      );
+      if (target.isEmpty) {
+        throw const LocalStoreException('Account not found.');
+      }
+      if (target.first['system_role'] == 'admin' && role == 'student') {
+        final adminCount =
+            Sqflite.firstIntValue(
+              await txn.rawQuery(
+                "SELECT COUNT(*) FROM users WHERE system_role='admin'",
+              ),
+            ) ??
+            0;
+        if (adminCount <= 1) {
+          throw const LocalStoreException('At least one admin is required.');
+        }
+      }
+      await txn.update(
+        'users',
+        {'system_role': role},
+        where: 'id=?',
+        whereArgs: [targetUserId],
+      );
+    });
+  }
+
+  Future<void> approveOrganization({
+    required int requesterId,
+    required int organizationId,
+  }) async {
+    final db = await database;
+    final requester = await db.query(
       'users',
-      {'system_role': role},
+      columns: ['system_role'],
       where: 'id=?',
-      whereArgs: [targetUserId],
+      whereArgs: [requesterId],
+      limit: 1,
     );
+    if (requester.isEmpty || requester.first['system_role'] != 'admin') {
+      throw const LocalStoreException('Only admins can approve organizations.');
+    }
+    await db.update(
+      'organizations',
+      {'status': 'approved'},
+      where: 'id=?',
+      whereArgs: [organizationId],
+    );
+  }
+
+  Future<void> deleteOrganization({
+    required int requesterId,
+    required int organizationId,
+  }) async {
+    final db = await database;
+    final requester = await db.query(
+      'users',
+      columns: ['system_role'],
+      where: 'id=?',
+      whereArgs: [requesterId],
+      limit: 1,
+    );
+    if (requester.isEmpty || requester.first['system_role'] != 'admin') {
+      throw const LocalStoreException('Only admins can delete organizations.');
+    }
+    await db.transaction((txn) async {
+      await txn.delete(
+        'memberships',
+        where: 'org_id=?',
+        whereArgs: [organizationId],
+      );
+      await txn.delete(
+        'events',
+        where: 'org_id=?',
+        whereArgs: [organizationId],
+      );
+      await txn.delete(
+        'organizations',
+        where: 'id=?',
+        whereArgs: [organizationId],
+      );
+    });
   }
 
   Future<Map<String, Object?>> getUser(int userId) async {
